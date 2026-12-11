@@ -42,6 +42,13 @@ JSON.
   read-only through `--machine`. JSON contracts `envList`, `envGet` and
   `envPath` are published in the CLI schema catalog.
 
+### Security
+
+- Updated `serde_json` 1.0.151 -> 1.0.157 for RUSTSEC-2026-0649, -0650 (stack
+  overflow parsing untrusted JSON input) and -0659, and replaced the yanked
+  `serde_core` 1.0.229. This had failed the scheduled supply-chain CI job
+  since 2026-10-19.
+
 ### Fixed
 
 - The home page rendered a mis-encoded em dash (`â€”`) in the shortcuts card.

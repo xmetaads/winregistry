@@ -31,6 +31,30 @@ only after its safety contract and verification evidence exist.
   and a Registry.pol quadratic-time fix are implemented.
 - Compatibility runs on every claimed Windows version and ARM64 hardware.
 
+## Next capabilities (assessed 2026-12-11)
+
+The registry core (reg.exe parity plus planning, offline hives, audit and
+atomic batches) is complete; `env` shipped as the first Windows-configuration
+command built on it. Candidates, in priority order, each bound by the
+non-admin contract and the `<2 MiB` size budget (~74 KB left):
+
+1. **First downloadable release.** The largest product gap is not a command:
+   cut a preview tag so the release, smoke and website-download paths run for
+   real. Needs the owner's unsigned-preview decision.
+2. **`env` follow-ups.** `env path add --require-existing`, `env export`/
+   `env import` of a user environment profile through the existing JSON
+   writer, and a `--machine` view of the effective merged PATH.
+3. **Per-user file associations (`assoc`).** ProgID and extension mappings
+   under `HKCU\Software\Classes` are writable without elevation. `UserChoice`
+   is hash-protected and must be reported as not settable, never forged.
+4. **Distribution manifests.** winget and Scoop manifests generated from the
+   release checksums once a release exists.
+5. **Website.** A release-driven version/download block, and a changelog page
+   rendered from `CHANGELOG.md`.
+
+Deliberately excluded: writing `Run`/`RunOnce` autostart entries (a persistence
+pattern endpoint protection flags), and anything that needs elevation.
+
 See [docs/PROJECT_AUDIT.md](docs/PROJECT_AUDIT.md) for evidence, constraints,
 and implementation order. Feature proposals belong in the structured GitHub
 feature-request form.
