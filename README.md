@@ -4,6 +4,11 @@ A portable, single-file Windows Registry CLI for **standard users**. Manifested
 `asInvoker`, so it never raises a UAC prompt and never elevates. Static-linked
 CRT, no installer, no runtime dependency.
 
+**Download:** [v0.4.0 unsigned preview](https://github.com/xmetaads/winregistry/releases/tag/v0.4.0) — `regx-x86_64.exe`,
+`regx-aarch64.exe`, `SHA256SUMS`, a CycloneDX SBOM and GitHub build provenance.
+It is not Authenticode-signed yet, so SmartScreen may warn; verify the SHA-256
+first. To build from source:
+
 ```
 cargo build --release      # -> target\release\regx.exe
 cargo test                 # 358 tests, including live-registry, IPC, and native Shell round trips

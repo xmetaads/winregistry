@@ -124,16 +124,27 @@
     <section id="install">
       <h2>Install</h2>
       <p>
-        Once a release is available, there is nothing to install: put <code>regx.exe</code>
+        There is nothing to install: put <code>regx.exe</code>
         anywhere you can write and run it. It creates no registry entries, no service,
         no scheduled task and no <code>%APPDATA%</code> folder.
       </p>
 
       <p>
-        The first binary release has not been published yet. Build from source below; do not download
-        executables claiming to be an official release until they appear on the
-        <a href="https://github.com/xmetaads/winregistry/releases">GitHub releases page</a>.
+        Download <code>regx-x86_64.exe</code> (or <code>regx-aarch64.exe</code> for ARM64) and
+        <code>SHA256SUMS</code> from the <a href="https://github.com/xmetaads/winregistry/releases/tag/v0.4.0">v0.4.0 release</a>. v0.4.0 is an
+        <strong>unsigned preview</strong>: SmartScreen may warn, and AppLocker or WDAC can only allow
+        it by path or hash rule. Verify the checksum before running it, and treat any executable
+        that is not on the <a href="https://github.com/xmetaads/winregistry/releases">GitHub releases page</a>
+        as unofficial.
       </p>
+
+      <div class="terminal">
+        <div class="terminal-bar"><span class="title">powershell</span></div>
+<pre><code><span class="tok-dim"># Compare with the matching line in SHA256SUMS</span>
+<span class="tok-prompt">&gt;</span> <span class="tok-cmd">Get-FileHash</span> .\regx-x86_64.exe <span class="tok-flag">-Algorithm</span> SHA256
+<span class="tok-dim"># Optional: verify GitHub build provenance</span>
+<span class="tok-prompt">&gt;</span> <span class="tok-cmd">gh</span> attestation verify .\regx-x86_64.exe <span class="tok-flag">--repo</span> xmetaads/winregistry</code></pre>
+      </div>
 
       <div class="terminal">
         <div class="terminal-bar"><span class="title">powershell</span></div>
@@ -1823,7 +1834,7 @@ Legacy =                       <span class="tok-dim">; empty value deletes it</s
 
 <footer class="site-footer">
   <div class="wrap">
-    <p>regx is free software, MIT licensed. Windows 10 / Server 2016 or later. The first binary release is pending; x64 is tested and ARM64 is build-checked in CI.</p>
+    <p>regx is free software, MIT licensed. Windows 10 / Server 2016 or later. v0.4.0 is an <a href="https://github.com/xmetaads/winregistry/releases/tag/v0.4.0">unsigned preview release</a>; x64 is tested and ARM64 is build-checked in CI.</p>
     <ul class="footer-links">
       <li><a href="/">Home</a></li>
       <li><a href="/#redirection">Redirection</a></li>

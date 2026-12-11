@@ -165,12 +165,12 @@ release_truth = {
     "index.html": [
         "v0.4 source",
         "&lt;2 MiB",
-        "The first binary release is pending",
+        "v0.4.0 is an <a href=\"https://github.com/xmetaads/winregistry/releases/tag/v0.4.0\">unsigned preview release</a>",
         "Windows 10 / Server 2016 or later",
     ],
     "docs.html": [
-        "The first binary release has not been published yet",
-        "The first binary release is pending",
+        "<strong>unsigned preview</strong>",
+        "v0.4.0 is an <a href=\"https://github.com/xmetaads/winregistry/releases/tag/v0.4.0\">unsigned preview release</a>",
         "Windows 10 / Server 2016 or later",
     ],
 }
@@ -178,7 +178,7 @@ for name, markers in release_truth.items():
     html = (SITE / name).read_text(encoding="utf-8")
     for marker in markers:
         if marker not in html:
-            fail(f"{name}: missing truthful pre-release marker {marker!r}")
+            fail(f"{name}: missing truthful release marker {marker!r}")
     for stale in ("v0.1 &middot;", "x64 released", "851 KB", "138</dt>"):
         if stale in html:
             fail(f"{name}: contains stale deployed claim {stale!r}")

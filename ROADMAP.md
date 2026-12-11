@@ -3,21 +3,18 @@
 The roadmap records outcomes, not promised dates. An item moves to a release
 only after its safety contract and verification evidence exist.
 
-## First public preview
+## First public preview — shipped as v0.4.0 (2026-12-11)
 
-- Publish x64 and ARM64 executables, SHA-256 checksums, CycloneDX SBOM, and
-  GitHub build provenance. The assembled directory must first pass the shared
-  local/CI release identity and asset validators.
-- Run the post-publication smoke workflow against the downloadable x64 asset.
-- Decide whether the preview may be unsigned. The workflow now fails closed
-  unless signing succeeds or an owner explicitly sets
-  `ALLOW_UNSIGNED_PREVIEW=true`; production use requires an Authenticode
-  signing identity.
-- Deploy winregistry.org only when its download and version claims match the
-  published GitHub release.
-- Enable private vulnerability reporting, Dependabot alerts, and code scanning
-  in repository settings; repository workflows/configuration are already
-  supplied for Dependabot and CodeQL.
+- Done: x64 and ARM64 executables, SHA256SUMS, CycloneDX SBOM and GitHub build
+  provenance, published after the shared identity and asset validators passed.
+- Done: the owner chose an unsigned preview (`ALLOW_UNSIGNED_PREVIEW=true`);
+  production use still requires an Authenticode signing identity.
+- Done: winregistry.org download and version claims match the release.
+- Open: the post-publication smoke workflow did not trigger automatically
+  (see item 1 below); the same checks were run manually against the
+  downloaded assets — checksums, `--version`, `--help`, `--self-check`.
+- Open: enable private vulnerability reporting and Dependabot alerts in
+  repository settings.
 
 ## Hardening
 
@@ -38,9 +35,11 @@ atomic batches) is complete; `env` shipped as the first Windows-configuration
 command built on it. Candidates, in priority order, each bound by the
 non-admin contract and the `<2 MiB` size budget (~74 KB left):
 
-1. **First downloadable release.** The largest product gap is not a command:
-   cut a preview tag so the release, smoke and website-download paths run for
-   real. Needs the owner's unsigned-preview decision.
+1. **Signed release.** v0.4.0 shipped on 2026-12-11 as an unsigned preview
+   (x64/ARM64, SHA256SUMS, SBOM, provenance). Next: an Authenticode identity so
+   AppLocker/WDAC can allow regx by publisher, and run the release smoke
+   workflow automatically (a release published with `GITHUB_TOKEN` does not
+   trigger it; dispatch it from the release job or use a PAT/App token).
 2. **`env` follow-ups.** `env path add --require-existing`, `env export`/
    `env import` of a user environment profile through the existing JSON
    writer, and a `--machine` view of the effective merged PATH.
