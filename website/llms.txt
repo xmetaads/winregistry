@@ -8,6 +8,13 @@ Machine-readable capabilities: https://www.winregistry.org/capabilities.json
 CLI JSON Schema catalog: https://www.winregistry.org/schemas/cli-output-v1.json
 Native shortcut result schema: https://www.winregistry.org/schemas/shortcut-result-v1.json
 
+## Per-user environment variables and PATH
+
+- `regx env list|get` read HKCU\Environment (or HKLM with --machine, read-only); credential-like values are masked in list output unless --reveal.
+- `regx env set|unset` write user variables without the setx 1,024-character truncation; --type auto keeps REG_EXPAND_SZ for %NAME% references.
+- `regx env path list|add|remove|dedupe` treat PATH (or --var NAME) as a list: case/quote/separator-insensitive matching, missing and duplicate entries flagged.
+- Writes use policy checks, confirmation, undo snapshots, audit records, --dry-run and JSON, then broadcast WM_SETTINGCHANGE (skip with --no-broadcast).
+
 ## Native Windows shortcut capability
 
 - Resolve shell:Startup, shell:Desktop, and shell:Programs with SHGetKnownFolderPath.

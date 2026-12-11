@@ -48,7 +48,7 @@ fn assert_generated_manual() {
         .get_subcommands()
         .map(|subcommand| subcommand.get_name().to_owned())
         .collect();
-    assert_eq!(subcommands.len(), 35, "top-level command inventory drifted");
+    assert_eq!(subcommands.len(), 36, "top-level command inventory drifted");
 
     for name in subcommands {
         let file = scratch.0.join(format!("regx-{name}.1"));

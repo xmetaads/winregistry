@@ -15,7 +15,7 @@ major version bump:
 - **`--output json` shapes** for `query`, `probe`, `permissions`, `diff`,
   `inspect`, `discover`, `search`, `stats`, `fingerprint`, `watch`, `plan`,
   `copy`, `move`, `formats`, `lnk create`, `lnk inspect`, `lnk delete`,
-  `lnk apply`,
+  `lnk apply`, `env list`, `env get`, `env path list`, `env` writes,
   `apply-plan`, `apply-copy-plan`, `batch`, offline-hive operations and
   `--self-check`.
 - **Command and flag names**, and the meaning of `--dry-run`: it performs every
@@ -25,6 +25,26 @@ major version bump:
 
 Human-readable stdout and stderr text is *not* part of the contract. Parse the
 JSON.
+
+## [Unreleased]
+
+### Added
+
+- `env` manages per-user environment variables in `HKCU\Environment`
+  without elevation: `list`, `get`, `set`, `unset`, and `path
+  list|add|remove|dedupe` for `PATH` or any `--var` list variable. Writes share
+  the `set` pipeline (policy before prompt, undo snapshot, audit, dry-run,
+  JSON) and broadcast `WM_SETTINGCHANGE`. Values are never truncated at
+  1,024 characters as `setx` does, `--type auto` keeps or selects
+  `REG_EXPAND_SZ` for `%NAME%` references, PATH comparison ignores case,
+  quotes, separator style and trailing separators, and `env list` masks
+  credential-like values unless `--reveal` is given. Machine variables are
+  read-only through `--machine`. JSON contracts `envList`, `envGet` and
+  `envPath` are published in the CLI schema catalog.
+
+### Fixed
+
+- The home page rendered a mis-encoded em dash (`â€”`) in the shortcuts card.
 
 ## [0.3.0] - 2026-08-05
 

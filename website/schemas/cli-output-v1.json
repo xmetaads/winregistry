@@ -16,6 +16,14 @@
     "delete": "#/$defs/viewApply",
     "diff": "#/$defs/diff",
     "discover": "#/$defs/discover",
+    "env get": "#/$defs/envGet",
+    "env list": "#/$defs/envList",
+    "env path add": "#/$defs/viewApply",
+    "env path dedupe": "#/$defs/viewApply",
+    "env path list": "#/$defs/envPath",
+    "env path remove": "#/$defs/viewApply",
+    "env set": "#/$defs/viewApply",
+    "env unset": "#/$defs/viewApply",
     "export": "#/$defs/registryDataOrExportStatus",
     "fingerprint": "#/$defs/fingerprint",
     "formats": "#/$defs/formats",
@@ -62,6 +70,76 @@
     "watch": "#/$defs/watchEvent"
   },
   "$defs": {
+    "envVariable": {
+      "type": "object",
+      "required": ["name", "type", "redacted", "value", "expanded"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "type": { "type": "string" },
+        "redacted": {
+          "type": "boolean",
+          "description": "True when env list masked a credential-like value; value and expanded are then null."
+        },
+        "value": { "type": ["string", "null"] },
+        "expanded": {
+          "type": ["string", "null"],
+          "description": "Value with %NAME% references expanded; null for non-string types or redacted values."
+        }
+      },
+      "additionalProperties": false
+    },
+    "envList": {
+      "type": "object",
+      "required": ["scope", "key", "variables"],
+      "properties": {
+        "scope": { "enum": ["user", "machine"] },
+        "key": { "type": "string" },
+        "variables": { "type": "array", "items": { "$ref": "#/$defs/envVariable" } }
+      },
+      "additionalProperties": false
+    },
+    "envGet": {
+      "type": "object",
+      "required": ["scope", "key", "variable"],
+      "properties": {
+        "scope": { "enum": ["user", "machine"] },
+        "key": { "type": "string" },
+        "variable": { "$ref": "#/$defs/envVariable" }
+      },
+      "additionalProperties": false
+    },
+    "envPath": {
+      "type": "object",
+      "required": ["scope", "key", "variable", "type", "length", "entries", "duplicates", "missing"],
+      "properties": {
+        "scope": { "enum": ["user", "machine"] },
+        "key": { "type": "string" },
+        "variable": { "type": "string", "minLength": 1 },
+        "type": {
+          "type": ["string", "null"],
+          "description": "Registry type, or null when the list variable is not defined."
+        },
+        "length": { "$ref": "#/$defs/nonNegative" },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["index", "entry", "expanded", "exists", "duplicateOf"],
+            "properties": {
+              "index": { "type": "integer", "minimum": 1 },
+              "entry": { "type": "string" },
+              "expanded": { "type": "string" },
+              "exists": { "type": "boolean" },
+              "duplicateOf": { "type": ["integer", "null"], "minimum": 1 }
+            },
+            "additionalProperties": false
+          }
+        },
+        "duplicates": { "$ref": "#/$defs/nonNegative" },
+        "missing": { "$ref": "#/$defs/nonNegative" }
+      },
+      "additionalProperties": false
+    },
     "nonNegative": {
       "type": "integer",
       "minimum": 0

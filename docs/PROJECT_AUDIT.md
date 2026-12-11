@@ -1,6 +1,6 @@
 # Project audit and development backlog
 
-Last verified: 2026-07-29
+Last verified: 2026-12-11
 
 This document tracks the current product state across the `regx` executable,
 winregistry.org, and the GitHub repository. A green build is necessary, but it
@@ -13,9 +13,9 @@ does not by itself mean the product is complete.
 - Rust 1.94.1 is pinned; x64 and ARM64 MSVC targets are declared.
 - `cargo fmt --all --check`, Clippy with warnings denied, and the release build
   pass locally.
-- The current local x64 release-profile binary is 1,906,688 bytes (1.82 MiB), statically
+- The current local x64 release-profile binary is 2,021,376 bytes (1.93 MiB) after adding `env`, statically
   linked and manifested `asInvoker`; local website copy now uses the truthful
-  `<2 MiB` bound. The current margin is 190,464 bytes, so CI remains the
+  `<2 MiB` bound. The current margin is 75,776 bytes, so CI remains the
   authoritative guard while the project has room for additional capabilities.
 - The size profile was re-measured before widening that bound. `opt-level=s`
   produced 2,184,704 bytes (+405,504), while explicit `/OPT:REF` and
@@ -23,16 +23,16 @@ does not by itself mean the product is complete.
   defaults. The existing `opt-level=z`, fat LTO, one codegen unit, aborting
   panics and stripping are retained; the new headroom does not come from
   removing Unicode regex, shell completion, static CRT, or another capability.
-- The suite contains 325 tests after the pipeline, output, search, saved-plan,
-  batch, copy/move, atomic-rollback, and complete-reconciliation tests added
-  during this audit. All 213 unit, 96 CLI, 10 Unicode, 5 schema-contract, and
+- The suite contains 358 tests after the pipeline, output, search, saved-plan,
+  batch, copy/move, atomic-rollback, complete-reconciliation and `env` tests.
+  All 239 unit, 102 CLI, 10 Unicode, 6 schema-contract, and
   1 generated-manual contract test pass locally;
   live HKCU cases now self-identify and skip on a host that denies HKCU writes,
   while the dedicated standard-user CI job executes them for real.
 - Latest GitHub CI on commit `70ef0bb` completed successfully in 4m40s. Its
   x64, standard-user, signing rehearsal, ARM64, supply-chain, and site-check
   jobs all passed, and it produced both architecture artifacts.
-- The application has 35 top-level commands and eight text/policy input
+- The application has 36 top-level commands and eight text/policy input
   formats, plus offline hive detection.
 - `discover` now exposes its complete provenance in strict JSON: resolved
   executable/anchor, enabled discovery controls, notes, the full absent probe
@@ -57,6 +57,16 @@ does not by itself mean the product is complete.
   `convert` applies the same check to both reader-level and post-redirection
   models before file or stdout output, so every data-producing multi-operation
   pipeline has an explicit fail-closed mode.
+- `env` (added 2026-12-11) manages per-user environment variables in
+  `HKCU\Environment` without elevation: list/get/set/unset plus PATH-style
+  list/add/remove/dedupe. Writes reuse the shared `set`/`delete` mutation tail
+  (policy before prompt, complete undo snapshot captured before the prompt and
+  persisted after it, audit, dry-run, JSON) and then broadcast
+  `WM_SETTINGCHANGE`. It removes the `setx` 1,024-character truncation, keeps
+  `REG_EXPAND_SZ` for `%NAME%` references, masks credential-like values in
+  listings unless `--reveal`, and reads machine variables only. A live HKCU
+  round trip covers type selection, a 2,000-character value, undo, idempotent
+  add, dedupe and remove.
 - `inspect` now makes the retained conflict evidence observable. Its strict
   JSON contract includes path, value, first/last source lines and old/new
   previews for every conflict; text prints the same evidence and inspection

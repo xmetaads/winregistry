@@ -99,6 +99,7 @@
       <li><a href="#batch">batch</a></li>
       <li><a href="#audit">audit</a></li>
       <li><a href="#lnk">lnk and Known Folders</a></li>
+      <li><a href="#env">env and PATH</a></li>
     </ul>
     <h2>Reference</h2>
     <ul>
@@ -1390,6 +1391,67 @@ Path=shell:Desktop\Old Acme.lnk</code></pre>
         <a href="/schemas/shortcut-result-v1.json">shortcut result schema v1</a>, the
         <a href="/capabilities.json">machine-readable capability inventory</a>, or the compact
         <a href="/llms.txt">AI-agent project summary</a>.
+      </p>
+    </section>
+
+    <!-- ================= ENV / PATH ================= -->
+    <section id="env">
+      <h2><code>env</code>: user environment variables and PATH</h2>
+      <p>
+        Per-user variables live in <code>HKCU\Environment</code>, which a standard user owns, so
+        regx can manage them completely without elevation. The built-in tools each get part of
+        the job wrong: <code>setx</code> silently truncates a value at 1,024 characters &mdash;
+        the classic way a long PATH is destroyed &mdash; and expands <code>%NAME%</code>
+        references into a plain <code>REG_SZ</code>; <code>reg add</code> never broadcasts the
+        change, so Explorer and shells started from it keep the stale environment until the next
+        sign-in.
+      </p>
+      <div class="terminal">
+        <div class="terminal-bar"><span class="title">powershell</span></div>
+<pre><code><span class="tok-dim"># Read: user scope by default, machine scope read-only</span>
+<span class="tok-prompt">&gt;</span> <span class="tok-cmd">regx</span> env list
+<span class="tok-prompt">&gt;</span> <span class="tok-cmd">regx</span> env get JAVA_HOME <span class="tok-flag">--expand</span>
+<span class="tok-prompt">&gt;</span> <span class="tok-cmd">regx</span> env path list <span class="tok-flag">--machine</span> <span class="tok-flag">--output</span> json
+
+<span class="tok-dim"># Write: policy, confirmation, undo snapshot, audit, WM_SETTINGCHANGE</span>
+<span class="tok-prompt">&gt;</span> <span class="tok-cmd">regx</span> env set JAVA_HOME <span class="tok-str">"%USERPROFILE%\jdk-21"</span> <span class="tok-flag">-y</span>
+<span class="tok-prompt">&gt;</span> <span class="tok-cmd">regx</span> env path add <span class="tok-str">"%USERPROFILE%\bin"</span> <span class="tok-flag">--prepend</span> <span class="tok-flag">-y</span>
+<span class="tok-prompt">&gt;</span> <span class="tok-cmd">regx</span> env path dedupe <span class="tok-flag">--dry-run</span>
+<span class="tok-prompt">&gt;</span> <span class="tok-cmd">regx</span> env path remove <span class="tok-str">"C:\Old\Tool"</span> <span class="tok-flag">-y</span>
+<span class="tok-prompt">&gt;</span> <span class="tok-cmd">regx</span> env unset JAVA_HOME <span class="tok-flag">-y</span></code></pre>
+      </div>
+      <div class="table-scroll">
+      <table>
+        <thead><tr><th>Subcommand</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td><code>env list</code></td><td>Every variable with its registry type. Values of credential-like names (<code>&hellip;KEY</code>, <code>&hellip;TOKEN</code>, <code>&hellip;SECRET</code>, <code>&hellip;PASSWORD</code>) are masked unless <code>--reveal</code> is given, so a listing pasted into a ticket does not leak them.</td></tr>
+          <tr><td><code>env get NAME</code></td><td>Prints the stored value; <code>--expand</code> resolves <code>%NAME%</code> references. Exit 8 when the variable is not defined.</td></tr>
+          <tr><td><code>env set NAME VALUE</code></td><td><code>--type auto</code> (default) keeps an existing variable's type and chooses <code>REG_EXPAND_SZ</code> only when the value holds a <code>%NAME%</code> reference; <code>sz</code> and <code>expand</code> force a type. Values up to Windows' 32,766-character limit are written intact.</td></tr>
+          <tr><td><code>env unset NAME</code></td><td>Removes a user variable.</td></tr>
+          <tr><td><code>env path list</code></td><td>One row per entry with its expansion, a <code>[missing]</code> flag for directories that do not exist and <code>[duplicate of N]</code> for repeats. <code>--exit-code</code> exits 5 when either problem is present.</td></tr>
+          <tr><td><code>env path add DIR&hellip;</code></td><td>Appends (or with <code>--prepend</code>, inserts first) only the directories that are not already present. Comparison ignores case, quotes, <code>/</code> versus <code>\</code> and trailing separators.</td></tr>
+          <tr><td><code>env path remove DIR&hellip;</code></td><td>Removes every equivalent spelling of each directory; exit 8 when none was present.</td></tr>
+          <tr><td><code>env path dedupe</code></td><td>Drops later duplicates and keeps the first, highest-precedence occurrence.</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <p>
+        The list subcommands edit <code>Path</code> by default; <code>--var NAME</code> selects any
+        other semicolon-separated variable such as <code>PSModulePath</code>. Every write goes through
+        the same pipeline as <code>set</code>: administrative policy is checked before the prompt, an
+        undo snapshot is written (<code>--backup FILE</code> chooses where; <code>regx undo</code>
+        reverts it), the change is recorded in the <code>--audit-log</code>, and
+        <code>--dry-run</code> and <code>--output json</code> behave as everywhere else. After a
+        successful write regx broadcasts <code>WM_SETTINGCHANGE</code> with
+        <code>"Environment"</code> so newly started programs see the change; pass
+        <code>--no-broadcast</code> to skip it. A no-op edit writes nothing and reports
+        <code>{"views":[]}</code> in JSON.
+      </p>
+      <p>
+        Machine variables (<code>HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment</code>)
+        are readable with <code>--machine</code> but never written: that needs administrator
+        rights, which regx does not request. A process sees the machine <code>Path</code> first and the
+        user list after it, so a user entry cannot override a machine one.
       </p>
     </section>
 

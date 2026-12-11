@@ -287,11 +287,22 @@ mod tests {
         // this fails until it is wired in.
         let main = include_str!("main.rs");
 
-        // The ordinary live paths: import/sync, undo, set, delete.
+        // The ordinary live paths: import/sync and undo check directly;
+        // set, delete and every env write share one guarded mutation tail.
         assert_eq!(
             main.matches("enforce_denies(policy, &file)?").count(),
+            2,
+            "expected import/sync preflight and undo checks"
+        );
+        assert_eq!(
+            main.matches("enforce_denies(policy, file)?").count(),
+            1,
+            "expected the shared direct-mutation tail to check policy"
+        );
+        assert_eq!(
+            main.matches("run_direct_mutation(").count(),
             4,
-            "expected import/sync preflight, undo, set and delete checks"
+            "expected the helper definition plus set, delete and env callers"
         );
         assert_eq!(
             main.matches("enforce_denies(policy, &per_view)?").count(),
@@ -327,11 +338,32 @@ mod tests {
         // walk back — a written undo file, or a prompt already answered. Both
         // orderings were wrong when first written, one function apart, so the
         // relative positions are pinned rather than trusted.
-        for (func, after) in [
-            ("fn cmd_import(", "capture_prepared_view_snapshots"),
-            ("fn cmd_import(", "add_prune_deletes"),
-            ("fn cmd_import(", "if !confirm("),
-            ("fn cmd_delete(", "if !confirm("),
+        for (func, check, after) in [
+            (
+                "fn cmd_import(",
+                "enforce_denies(policy, &file)?",
+                "capture_prepared_view_snapshots",
+            ),
+            (
+                "fn cmd_import(",
+                "enforce_denies(policy, &file)?",
+                "add_prune_deletes",
+            ),
+            (
+                "fn cmd_import(",
+                "enforce_denies(policy, &file)?",
+                "if !confirm(",
+            ),
+            (
+                "fn run_direct_mutation(",
+                "enforce_denies(policy, file)?",
+                "capture_view_snapshots",
+            ),
+            (
+                "fn run_direct_mutation(",
+                "enforce_denies(policy, file)?",
+                "if !confirm(",
+            ),
         ] {
             // Bounded to this function. Searching on to end-of-file would let
             // a check deleted from one function be satisfied by the next one
@@ -345,7 +377,7 @@ mod tests {
             let body = &rest[..rest.find("\nfn ").unwrap_or(rest.len())];
 
             let deny = body
-                .find("enforce_denies(policy, &file)?")
+                .find(check)
                 .unwrap_or_else(|| panic!("{func} has no deny check"));
             let later = body
                 .find(after)
@@ -421,10 +453,11 @@ mod tests {
                 "{func}: undo artifact is written before confirmation"
             );
         }
-        // Set/delete share one artifact writer. Each caller must confirm before
-        // invoking it, and the helper itself is the only place that persists
-        // these direct-mutation snapshots.
-        for func in ["fn cmd_set(", "fn cmd_delete("] {
+        // Set, delete and env share one mutation tail. It must confirm before
+        // invoking the shared artifact writer, and that writer is the only
+        // place that persists these direct-mutation snapshots.
+        {
+            let func = "fn run_direct_mutation(";
             let start = main
                 .find(func)
                 .unwrap_or_else(|| panic!("{func} not found"));

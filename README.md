@@ -53,6 +53,7 @@ used only when designing site pages. Reinstall it with
 | `apply-plan <PLAN>` | Apply a saved plan only while source bytes and live state still match |
 | `batch <MANIFEST>` | Apply a versioned multi-operation manifest atomically with per-operation outcomes |
 | `audit <FILE>` | Verify that an audit log has not been edited or had records removed |
+| `env <OP>` | List, get, set and unset per-user environment variables; edit `PATH` as a deduplicated list without `setx` truncation, with undo, audit and `WM_SETTINGCHANGE` broadcast |
 | `lnk <OP>` | Resolve Windows Known Folders and create, inspect, delete, or manifest-apply native `.lnk` shortcuts |
 | `formats` | List the input formats and how each is detected |
 | `completions <SHELL>` | Generate Bash, Elvish, Fish, PowerShell or Zsh completion on stdout |

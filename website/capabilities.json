@@ -30,6 +30,15 @@
     "styles": ["normal", "hidden", "minimized"],
     "externalImplementationsNotUsed": ["PowerShell", "WScript.Shell"]
   },
+  "environmentVariables": {
+    "userKey": "HKEY_CURRENT_USER\\Environment",
+    "machineKey": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
+    "machineWritable": false,
+    "commands": ["env list", "env get", "env set", "env unset", "env path list", "env path add", "env path remove", "env path dedupe"],
+    "broadcast": "WM_SETTINGCHANGE",
+    "maxValueChars": 32766,
+    "credentialMasking": true
+  },
   "safety": {
     "confirmationBeforeMutation": true,
     "dryRun": true,

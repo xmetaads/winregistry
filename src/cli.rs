@@ -286,6 +286,18 @@ pub enum Command {
         op: LnkOp,
     },
 
+    /// Read and edit per-user environment variables and PATH without elevation.
+    ///
+    /// Writes go to HKCU\Environment through the same policy, confirmation,
+    /// undo, and audit pipeline as `set`, then broadcast WM_SETTINGCHANGE so
+    /// newly started programs see them. Unlike setx, values are never cut at
+    /// 1,024 characters and %NAME% references keep REG_EXPAND_SZ. Machine
+    /// variables are readable with --machine but never written.
+    Env {
+        #[command(subcommand)]
+        op: EnvOp,
+    },
+
     /// Merge one or more input files into the live registry.
     ///
     /// Accepts .reg, Registry.pol, ADMX/ADML, Group Policy Preferences XML,
@@ -1102,6 +1114,150 @@ pub enum Command {
         /// Hold the hive exclusively for this process (REG_PROCESS_APPKEY).
         #[arg(long, global = true)]
         exclusive: bool,
+    },
+}
+
+/// String type written by `env set`.
+#[derive(Copy, Clone, PartialEq, Eq, Debug, ValueEnum)]
+pub enum EnvType {
+    /// Keep an existing variable's type; use REG_EXPAND_SZ for a new value
+    /// only when it contains a %NAME% reference.
+    Auto,
+    /// REG_SZ: stored literally.
+    Sz,
+    /// REG_EXPAND_SZ: %NAME% references expand when a process starts.
+    Expand,
+}
+
+/// Options shared by every `env` command that writes.
+#[derive(Args, Debug)]
+pub struct EnvWriteOpts {
+    /// Write the undo snapshot here instead of the temporary directory.
+    #[arg(long, value_name = "FILE")]
+    pub backup: Option<PathBuf>,
+
+    /// Do not broadcast WM_SETTINGCHANGE after a successful write.
+    #[arg(long)]
+    pub no_broadcast: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum EnvOp {
+    /// List variables with their registry type and expanded value.
+    ///
+    /// Values of credential-like names (…KEY, …TOKEN, …SECRET, …PASSWORD) are
+    /// masked unless --reveal is given.
+    List {
+        /// Read machine variables (HKLM, read-only) instead of the user's.
+        #[arg(long)]
+        machine: bool,
+
+        /// Show values of credential-like variables instead of masking them.
+        #[arg(long)]
+        reveal: bool,
+    },
+
+    /// Print one variable.
+    Get {
+        #[arg(value_name = "NAME")]
+        name: String,
+
+        /// Read the machine variable (HKLM, read-only) instead of the user's.
+        #[arg(long)]
+        machine: bool,
+
+        /// Print the value with %NAME% references expanded.
+        #[arg(long)]
+        expand: bool,
+    },
+
+    /// Create or replace a user variable.
+    Set {
+        #[arg(value_name = "NAME")]
+        name: String,
+
+        #[arg(value_name = "VALUE", allow_hyphen_values = true)]
+        value: String,
+
+        /// Registry string type to store.
+        #[arg(long = "type", value_enum, default_value_t = EnvType::Auto)]
+        kind: EnvType,
+
+        #[command(flatten)]
+        write: EnvWriteOpts,
+    },
+
+    /// Remove a user variable.
+    Unset {
+        #[arg(value_name = "NAME")]
+        name: String,
+
+        #[command(flatten)]
+        write: EnvWriteOpts,
+    },
+
+    /// Inspect or edit a semicolon-separated list variable such as PATH.
+    Path {
+        #[command(subcommand)]
+        op: EnvPathOp,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum EnvPathOp {
+    /// Show each entry, its expansion, and whether it exists or is duplicated.
+    List {
+        /// Read the machine list (HKLM, read-only) instead of the user's.
+        #[arg(long)]
+        machine: bool,
+
+        /// List variable to read.
+        #[arg(long = "var", value_name = "NAME", default_value = "Path")]
+        var: String,
+
+        /// Exit 5 when an entry is duplicated or does not exist.
+        #[arg(long)]
+        exit_code: bool,
+    },
+
+    /// Append directories that are not already present (case-insensitive).
+    Add {
+        #[arg(required = true, value_name = "DIR")]
+        dirs: Vec<String>,
+
+        /// Insert before existing entries so they take precedence.
+        #[arg(long)]
+        prepend: bool,
+
+        /// List variable to edit.
+        #[arg(long = "var", value_name = "NAME", default_value = "Path")]
+        var: String,
+
+        #[command(flatten)]
+        write: EnvWriteOpts,
+    },
+
+    /// Remove every equivalent occurrence of the given directories.
+    Remove {
+        #[arg(required = true, value_name = "DIR")]
+        dirs: Vec<String>,
+
+        /// List variable to edit.
+        #[arg(long = "var", value_name = "NAME", default_value = "Path")]
+        var: String,
+
+        #[command(flatten)]
+        write: EnvWriteOpts,
+    },
+
+    /// Drop duplicate entries, keeping the first (highest-precedence) one.
+    Dedupe {
+        /// List variable to edit.
+        #[arg(long = "var", value_name = "NAME", default_value = "Path")]
+        var: String,
+
+        #[command(flatten)]
+        write: EnvWriteOpts,
     },
 }
 

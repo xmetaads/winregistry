@@ -7,6 +7,7 @@ mod diff;
 mod discover;
 mod encoding;
 mod engine;
+mod env;
 mod file_io;
 mod fingerprint;
 mod fix;
@@ -34,8 +35,9 @@ mod xml;
 use anyhow::{anyhow, Context};
 use clap::{CommandFactory as _, Parser as _};
 use cli::{
-    exit, Cli, Command, CompletionShell, DataFormat, GlobalOpts, HiveOp, LnkOp, LogLevel,
-    MinConfidence, OnRefuse, OutputFormat, RedirectMode, RedirectOpts, ShortcutStyle,
+    exit, Cli, Command, CompletionShell, DataFormat, EnvOp, EnvPathOp, EnvType, EnvWriteOpts,
+    GlobalOpts, HiveOp, LnkOp, LogLevel, MinConfidence, OnRefuse, OutputFormat, RedirectMode,
+    RedirectOpts, ShortcutStyle,
 };
 use engine::Roots;
 use model::*;
@@ -237,6 +239,7 @@ fn run(cli: &Cli) -> anyhow::Result<i32> {
     };
     match command {
         Command::Lnk { op } => cmd_lnk(cli, &policy, op),
+        Command::Env { op } => cmd_env(cli, &policy, op),
         Command::Validate {
             files,
             strict,
@@ -7889,33 +7892,52 @@ fn cmd_set(cli: &Cli, policy: &policy::Policy, job: SetJob<'_>) -> anyhow::Resul
         return Ok(exit::REDIRECT_REFUSED);
     }
 
-    let roots = Roots::live();
-    enforce_denies(policy, &file)?;
+    let prompt = format!("Set value {value:?} under {}?", file.keys[0].path);
     let views = selected_views(cli.global.view);
-    let snapshots = match capture_view_snapshots(&roots, &file, &views) {
+    run_direct_mutation(cli, policy, &file, &views, "set", &prompt, backup).map(|(code, _)| code)
+}
+
+/// The shared tail of every single-target mutation (`set`, `delete`, `env`).
+///
+/// Policy is checked before the prompt, the complete rollback snapshot is
+/// captured before the prompt, and undo/audit artifacts are created only after
+/// the operator accepts. Returns the exit code and whether a non-dry-run apply
+/// completed without error, so callers can attach post-write side effects.
+fn run_direct_mutation(
+    cli: &Cli,
+    policy: &policy::Policy,
+    file: &RegFile,
+    views: &[(&'static str, View)],
+    verb: &str,
+    prompt: &str,
+    backup: Option<&Path>,
+) -> anyhow::Result<(i32, bool)> {
+    // Before the prompt, not after it. Asking someone to confirm a change
+    // that policy is about to refuse wastes their attention and teaches them
+    // the prompt does not mean what it says.
+    enforce_denies(policy, file)?;
+    let roots = Roots::live();
+    let snapshots = match capture_view_snapshots(&roots, file, views) {
         Ok(snapshots) => snapshots,
         Err(incomplete) => {
             print_incomplete_view_snapshots(&incomplete);
-            return Ok(exit::ACCESS_DENIED);
+            return Ok((exit::ACCESS_DENIED, false));
         }
     };
-    let undo_paths = direct_mutation_undo_paths("set", backup, &snapshots, cli.global.dry_run);
+    let undo_paths = direct_mutation_undo_paths(verb, backup, &snapshots, cli.global.dry_run);
 
-    if !confirm(
-        &cli.global,
-        policy,
-        &format!("Set value {value:?} under {}?", file.keys[0].path),
-    ) {
+    if !confirm(&cli.global, policy, prompt) {
         eprintln!("regx: aborted");
-        return Ok(exit::OK);
+        return Ok((exit::OK, false));
     }
 
-    write_direct_mutation_undo("set", &snapshots, &undo_paths)?;
+    write_direct_mutation_undo(verb, &snapshots, &undo_paths)?;
     let mut logger = open_audit(cli, policy, &command_line())?;
     let reports =
         apply_with_view_snapshots(&roots, &snapshots, cli.global.dry_run, logger.as_mut());
     print_direct_mutation_reports(cli, &reports, &undo_paths)?;
-    Ok(view_apply_exit(&reports))
+    let code = view_apply_exit(&reports);
+    Ok((code, code == exit::OK && !cli.global.dry_run))
 }
 
 fn cmd_delete(
@@ -7963,33 +7985,468 @@ fn cmd_delete(
         keys: vec![block],
     };
 
-    // Before the prompt, not after it. Asking someone to confirm a deletion
-    // that policy is about to refuse wastes their attention and teaches them
-    // the prompt does not mean what it says.
-    enforce_denies(policy, &file)?;
-
-    let roots = Roots::live();
     let views = selected_views(cli.global.view);
-    let snapshots = match capture_view_snapshots(&roots, &file, &views) {
-        Ok(snapshots) => snapshots,
-        Err(incomplete) => {
-            print_incomplete_view_snapshots(&incomplete);
-            return Ok(exit::ACCESS_DENIED);
-        }
-    };
-    let undo_paths = direct_mutation_undo_paths("delete", backup, &snapshots, cli.global.dry_run);
+    let prompt = format!("Delete {path}?");
+    run_direct_mutation(cli, policy, &file, &views, "delete", &prompt, backup).map(|(code, _)| code)
+}
 
-    if !confirm(&cli.global, policy, &format!("Delete {path}?")) {
-        eprintln!("regx: aborted");
-        return Ok(exit::OK);
+// ---------------------------------------------------------------------------
+// env: per-user environment variables
+// ---------------------------------------------------------------------------
+
+/// One variable as stored in the registry.
+struct EnvVar {
+    name: String,
+    ty: u32,
+    bytes: Vec<u8>,
+}
+
+impl EnvVar {
+    /// The string value, or `None` when the variable is not REG_SZ/REG_EXPAND_SZ.
+    fn text(&self) -> Option<String> {
+        if self.ty != REG_SZ && self.ty != REG_EXPAND_SZ {
+            return None;
+        }
+        let units: Vec<u16> = self
+            .bytes
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .take_while(|&unit| unit != 0)
+            .collect();
+        Some(String::from_utf16_lossy(&units))
     }
 
-    write_direct_mutation_undo("delete", &snapshots, &undo_paths)?;
-    let mut logger = open_audit(cli, policy, &command_line())?;
-    let reports =
-        apply_with_view_snapshots(&roots, &snapshots, cli.global.dry_run, logger.as_mut());
-    print_direct_mutation_reports(cli, &reports, &undo_paths)?;
-    Ok(view_apply_exit(&reports))
+    fn type_name(&self) -> &'static str {
+        env_type_name(self.ty)
+    }
+
+    /// The value as a process would see it: expanded only for REG_EXPAND_SZ.
+    fn expanded(&self) -> Option<String> {
+        let text = self.text()?;
+        Some(if self.ty == REG_EXPAND_SZ {
+            env::expand(&text)
+        } else {
+            text
+        })
+    }
+}
+
+fn env_type_name(ty: u32) -> &'static str {
+    RegData::Hex {
+        ty,
+        bytes: Vec::new(),
+    }
+    .type_name()
+}
+
+fn env_scope(machine: bool) -> (&'static str, &'static str) {
+    if machine {
+        ("machine", env::MACHINE_KEY)
+    } else {
+        ("user", env::USER_KEY)
+    }
+}
+
+fn read_env(machine: bool) -> anyhow::Result<Vec<EnvVar>> {
+    let (root, label, sub) = if machine {
+        (
+            winreg::hkey_local_machine(),
+            "HKEY_LOCAL_MACHINE",
+            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+        )
+    } else {
+        (
+            winreg::hkey_current_user(),
+            "HKEY_CURRENT_USER",
+            "Environment",
+        )
+    };
+    let key =
+        match winreg::RegKey::predefined(root, label).open(sub, winreg::KEY_READ, View::Native) {
+            Ok(key) => key,
+            Err(error) if error.is_not_found() => return Ok(Vec::new()),
+            Err(error) if error.is_access_denied() => {
+                return Err(access_denied(format!("{label}\\{sub}: {error}")))
+            }
+            Err(error) => return Err(anyhow!("{label}\\{sub}: {error}")),
+        };
+    let mut vars: Vec<EnvVar> = key
+        .values()
+        .with_context(|| format!("enumerating {label}\\{sub}"))?
+        .into_iter()
+        .filter(|(name, _, _)| !name.is_empty())
+        .map(|(name, ty, bytes)| EnvVar { name, ty, bytes })
+        .collect();
+    vars.sort_by_key(|var| fold_str(&var.name));
+    Ok(vars)
+}
+
+fn find_env<'a>(vars: &'a [EnvVar], name: &str) -> Option<&'a EnvVar> {
+    let wanted = fold_str(name);
+    vars.iter().find(|var| fold_str(&var.name) == wanted)
+}
+
+fn env_var_json(var: &EnvVar, redact: bool) -> String {
+    let opt = |value: Option<String>| {
+        value
+            .filter(|_| !redact)
+            .map(|text| jstr(&text))
+            .unwrap_or_else(|| "null".into())
+    };
+    format!(
+        "{{\"name\":{},\"type\":{},\"redacted\":{},\"value\":{},\"expanded\":{}}}",
+        jstr(&var.name),
+        jstr(var.type_name()),
+        redact,
+        opt(Some(env_display(var))),
+        opt(var.expanded())
+    )
+}
+
+fn env_display(var: &EnvVar) -> String {
+    var.text()
+        .unwrap_or_else(|| raw_to_data_preview(var.ty, &var.bytes))
+}
+
+fn raw_to_data_preview(ty: u32, bytes: &[u8]) -> String {
+    value::raw_to_data(ty, bytes).preview()
+}
+
+fn cmd_env(cli: &Cli, policy: &policy::Policy, op: &EnvOp) -> anyhow::Result<i32> {
+    if cli.global.view != cli::View::Native {
+        return Err(usage(
+            "env works on HKCU\\Environment, which has no WOW64 views; omit --view",
+        ));
+    }
+    let json = cli.global.output == OutputFormat::Json;
+    match op {
+        EnvOp::List { machine, reveal } => {
+            let redact = |var: &EnvVar| !reveal && env::looks_secret(&var.name);
+            let (scope, key) = env_scope(*machine);
+            let vars = read_env(*machine)?;
+            if json {
+                let items: Vec<String> = vars
+                    .iter()
+                    .map(|var| env_var_json(var, redact(var)))
+                    .collect();
+                println!(
+                    "{{\"scope\":{},\"key\":{},\"variables\":[{}]}}",
+                    jstr(scope),
+                    jstr(key),
+                    items.join(",")
+                );
+            } else {
+                let width = vars
+                    .iter()
+                    .map(|var| var.name.chars().count())
+                    .max()
+                    .unwrap_or(0);
+                let mut masked = 0;
+                for var in &vars {
+                    let text = if redact(var) {
+                        masked += 1;
+                        "******** (masked; --reveal or env get to show)".to_string()
+                    } else {
+                        env_display(var)
+                    };
+                    println!("{:<width$}  {:<13}  {}", var.name, var.type_name(), text);
+                }
+                eprintln!("regx: {} {scope} variable(s) in {key}", vars.len());
+                if masked > 0 {
+                    eprintln!("regx: {masked} credential-like value(s) masked");
+                }
+            }
+            Ok(exit::OK)
+        }
+        EnvOp::Get {
+            name,
+            machine,
+            expand,
+        } => {
+            env::validate_name(name).map_err(usage)?;
+            let (scope, key) = env_scope(*machine);
+            let vars = read_env(*machine)?;
+            let Some(var) = find_env(&vars, name) else {
+                return Err(coded(
+                    exit::NOT_FOUND,
+                    format!("{scope} variable {name} is not defined in {key}"),
+                ));
+            };
+            if json {
+                println!(
+                    "{{\"scope\":{},\"key\":{},\"variable\":{}}}",
+                    jstr(scope),
+                    jstr(key),
+                    env_var_json(var, false)
+                );
+            } else {
+                let text = if *expand { var.expanded() } else { var.text() };
+                println!("{}", text.unwrap_or_else(|| env_display(var)));
+            }
+            Ok(exit::OK)
+        }
+        EnvOp::Set {
+            name,
+            value,
+            kind,
+            write,
+        } => {
+            env::validate_name(name).map_err(usage)?;
+            env::validate_value(value).map_err(usage)?;
+            let vars = read_env(false)?;
+            let existing = find_env(&vars, name);
+            let choice = match kind {
+                EnvType::Auto => env::TypeChoice::Auto,
+                EnvType::Sz => env::TypeChoice::Sz,
+                EnvType::Expand => env::TypeChoice::Expand,
+            };
+            let ty = env::choose_type(choice, existing.map(|var| var.ty), value);
+            if existing.is_some_and(|var| var.ty == ty && var.text().as_deref() == Some(value)) {
+                return env_unchanged(cli, &format!("user variable {name} already has this value"));
+            }
+            let stored = existing.map_or(name.as_str(), |var| var.name.as_str());
+            let prompt = format!("Set user variable {stored} ({})?", env_type_name(ty));
+            env_write(cli, policy, stored, Some((ty, value)), write, &prompt)
+        }
+        EnvOp::Unset { name, write } => {
+            env::validate_name(name).map_err(usage)?;
+            let vars = read_env(false)?;
+            let Some(var) = find_env(&vars, name) else {
+                return Err(coded(
+                    exit::NOT_FOUND,
+                    format!("user variable {name} is not defined in {}", env::USER_KEY),
+                ));
+            };
+            let prompt = format!("Remove user variable {}?", var.name);
+            env_write(cli, policy, &var.name, None, write, &prompt)
+        }
+        EnvOp::Path { op } => cmd_env_path(cli, policy, op),
+    }
+}
+
+fn env_unchanged(cli: &Cli, message: &str) -> anyhow::Result<i32> {
+    eprintln!("regx: {message}; nothing to change");
+    if cli.global.output == OutputFormat::Json {
+        // The `set` result contract: no view needed a write.
+        println!("{{\"views\":[]}}");
+    }
+    Ok(exit::OK)
+}
+
+fn env_write(
+    cli: &Cli,
+    policy: &policy::Policy,
+    name: &str,
+    data: Option<(u32, &str)>,
+    write: &EnvWriteOpts,
+    prompt: &str,
+) -> anyhow::Result<i32> {
+    let data = match data {
+        None => RegData::Delete,
+        Some((REG_SZ, text)) => RegData::Sz(text.to_string()),
+        Some((ty, text)) => RegData::Hex {
+            ty,
+            bytes: value::utf16_nul(text),
+        },
+    };
+    let file = RegFile {
+        format: RegFormat::V5,
+        encoding: encoding::SourceEncoding::Utf16Le,
+        keys: vec![KeyBlock {
+            path: parse_key(env::USER_KEY)?,
+            delete: false,
+            values: vec![ValueEntry {
+                name: ValueName::Named(name.to_string()),
+                data,
+                line: 0,
+            }],
+            line: 0,
+        }],
+    };
+    let (code, applied) = run_direct_mutation(
+        cli,
+        policy,
+        &file,
+        &[("native", View::Native)],
+        "env",
+        prompt,
+        write.backup.as_deref(),
+    )?;
+    if applied && !write.no_broadcast {
+        if env::broadcast_change() {
+            eprintln!("regx: broadcast WM_SETTINGCHANGE; newly started programs see the change");
+        } else {
+            eprintln!(
+                "regx: warning: WM_SETTINGCHANGE broadcast did not complete; \
+                 the value is saved, but running shells may need a new sign-in"
+            );
+        }
+    }
+    Ok(code)
+}
+
+/// The current user list variable, refusing a non-string value instead of
+/// silently replacing it.
+fn env_list_var(vars: &[EnvVar], var: &str) -> anyhow::Result<(String, u32, Vec<String>)> {
+    env::validate_name(var).map_err(usage)?;
+    match find_env(vars, var) {
+        None => Ok((var.to_string(), REG_EXPAND_SZ, Vec::new())),
+        Some(found) => {
+            let text = found.text().ok_or_else(|| {
+                usage(format!(
+                    "{} is {}, not a string list; refusing to rewrite it",
+                    found.name,
+                    found.type_name()
+                ))
+            })?;
+            Ok((found.name.clone(), found.ty, env::split_list(&text)))
+        }
+    }
+}
+
+fn cmd_env_path(cli: &Cli, policy: &policy::Policy, op: &EnvPathOp) -> anyhow::Result<i32> {
+    let (var, write, edit, verb) = match op {
+        EnvPathOp::List {
+            machine,
+            var,
+            exit_code,
+        } => return env_path_list(cli, *machine, var, *exit_code),
+        EnvPathOp::Add {
+            dirs,
+            prepend,
+            var,
+            write,
+        } => {
+            for dir in dirs {
+                env::validate_entry(dir).map_err(usage)?;
+            }
+            let vars = read_env(false)?;
+            let (name, ty, entries) = env_list_var(&vars, var)?;
+            let edit = env::list_add(&entries, dirs, *prepend);
+            if edit.changed.is_empty() {
+                return env_unchanged(cli, &format!("every directory is already in user {name}"));
+            }
+            (name, write, (ty, edit), "Add")
+        }
+        EnvPathOp::Remove { dirs, var, write } => {
+            for dir in dirs {
+                env::validate_entry(dir).map_err(usage)?;
+            }
+            let vars = read_env(false)?;
+            let (name, ty, entries) = env_list_var(&vars, var)?;
+            let edit = env::list_remove(&entries, dirs);
+            if edit.changed.is_empty() {
+                return Err(coded(
+                    exit::NOT_FOUND,
+                    format!("none of the given directories is in user {name}"),
+                ));
+            }
+            (name, write, (ty, edit), "Remove")
+        }
+        EnvPathOp::Dedupe { var, write } => {
+            let vars = read_env(false)?;
+            let (name, ty, entries) = env_list_var(&vars, var)?;
+            let edit = env::list_dedupe(&entries);
+            if edit.changed.is_empty() {
+                return env_unchanged(cli, &format!("user {name} has no duplicate entries"));
+            }
+            (name, write, (ty, edit), "Drop duplicate")
+        }
+    };
+    let (ty, edit) = edit;
+    let joined = env::join_list(&edit.entries);
+    env::validate_value(&joined).map_err(usage)?;
+    let ty = env::choose_type(env::TypeChoice::Auto, Some(ty), &joined);
+    let sign = if verb == "Add" { '+' } else { '-' };
+    for entry in &edit.changed {
+        eprintln!("regx: {sign} {entry}");
+    }
+    let prompt = format!(
+        "{verb} {} entr{} in user {var}?",
+        edit.changed.len(),
+        if edit.changed.len() == 1 { "y" } else { "ies" }
+    );
+    env_write(cli, policy, &var, Some((ty, &joined)), write, &prompt)
+}
+
+fn env_path_list(cli: &Cli, machine: bool, var: &str, exit_code: bool) -> anyhow::Result<i32> {
+    let (scope, key) = env_scope(machine);
+    let vars = read_env(machine)?;
+    let (name, ty, entries) = env_list_var(&vars, var)?;
+    let present = find_env(&vars, var).is_some();
+    let length: usize = entries
+        .iter()
+        .map(|entry| entry.encode_utf16().count())
+        .sum::<usize>()
+        + entries.len().saturating_sub(1);
+    let marks = env::duplicate_of(&entries);
+    let rows: Vec<(String, String, bool, Option<usize>)> = entries
+        .iter()
+        .zip(&marks)
+        .map(|(entry, mark)| {
+            let expanded = env::expand(entry.trim());
+            let exists = Path::new(expanded.trim_matches('"')).is_dir();
+            (entry.clone(), expanded, exists, *mark)
+        })
+        .collect();
+    let duplicates = rows.iter().filter(|row| row.3.is_some()).count();
+    let missing = rows.iter().filter(|row| !row.2).count();
+    if cli.global.output == OutputFormat::Json {
+        let items: Vec<String> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, (entry, expanded, exists, mark))| {
+                format!(
+                    "{{\"index\":{},\"entry\":{},\"expanded\":{},\"exists\":{},\"duplicateOf\":{}}}",
+                    index + 1,
+                    jstr(entry),
+                    jstr(expanded),
+                    exists,
+                    mark.map(|earlier| (earlier + 1).to_string())
+                        .unwrap_or_else(|| "null".into())
+                )
+            })
+            .collect();
+        println!(
+            "{{\"scope\":{},\"key\":{},\"variable\":{},\"type\":{},\"length\":{},\"entries\":[{}],\"duplicates\":{},\"missing\":{}}}",
+            jstr(scope),
+            jstr(key),
+            jstr(&name),
+            if present { jstr(env_type_name(ty)) } else { "null".into() },
+            length,
+            items.join(","),
+            duplicates,
+            missing
+        );
+    } else {
+        for (index, (entry, expanded, exists, mark)) in rows.iter().enumerate() {
+            let mut notes = Vec::new();
+            if expanded != entry {
+                notes.push(format!("-> {expanded}"));
+            }
+            if !exists {
+                notes.push("[missing]".into());
+            }
+            if let Some(earlier) = mark {
+                notes.push(format!("[duplicate of {}]", earlier + 1));
+            }
+            let line = format!("{:>3}  {entry}  {}", index + 1, notes.join(" "));
+            println!("{}", line.trim_end());
+        }
+        eprintln!(
+            "regx: {scope} {name}: {} entr{}, {length} characters, {duplicates} duplicate, {missing} missing",
+            rows.len(),
+            if rows.len() == 1 { "y" } else { "ies" }
+        );
+        if !machine {
+            eprintln!("regx: processes see the machine {name} first, then this user list");
+        }
+    }
+    Ok(if exit_code && (duplicates > 0 || missing > 0) {
+        exit::PARTIAL
+    } else {
+        exit::OK
+    })
 }
 
 fn direct_mutation_undo_paths(

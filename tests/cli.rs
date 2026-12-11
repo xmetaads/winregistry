@@ -7818,3 +7818,189 @@ fn completions_cover_every_supported_shell_without_registry_access() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// env: per-user environment variables
+// ---------------------------------------------------------------------------
+
+#[test]
+fn env_refuses_ambiguous_or_malformed_requests_before_touching_the_registry() {
+    assert_eq!(code(&run(&["env", "list", "--view", "32"])), USAGE);
+    assert_eq!(
+        code(&run(&["env", "set", "A=B", "x", "--dry-run", "-y"])),
+        USAGE
+    );
+    assert_eq!(
+        code(&run(&[
+            "env",
+            "path",
+            "add",
+            "C:\\a;C:\\b",
+            "--var",
+            "REGX_IT_NEVER",
+            "--dry-run",
+            "-y",
+        ])),
+        USAGE
+    );
+    let missing = run(&["env", "get", "REGX_IT_DOES_NOT_EXIST_7f3a"]);
+    assert_eq!(code(&missing), NOT_FOUND, "{}", stderr(&missing));
+    assert_eq!(
+        code(&run(&["env", "unset", "REGX_IT_DOES_NOT_EXIST_7f3a", "-y"])),
+        NOT_FOUND
+    );
+}
+
+#[test]
+fn env_dry_run_writes_nothing() {
+    let name = format!("REGX_IT_ENV_DRY_{}", std::process::id());
+    let planned = run(&["env", "set", &name, "value", "--dry-run", "-y"]);
+    assert_eq!(code(&planned), OK, "{}", stderr(&planned));
+    assert_eq!(code(&run(&["env", "get", &name])), NOT_FOUND);
+}
+
+#[test]
+fn env_round_trip_preserves_types_edits_lists_and_undoes() {
+    if skip_if_hkcu_not_writable("env round-trip contract") {
+        return;
+    }
+    let pid = std::process::id();
+    let name = format!("REGX_IT_ENV_{pid}");
+    let list = format!("REGX_IT_ENVLIST_{pid}");
+    let dir = std::env::temp_dir().join(format!("regx-it-env-{pid}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let undo = dir.join("env-set.undo.reg");
+    let cleanup = || {
+        run(&["env", "unset", &name, "-y", "--no-broadcast"]);
+        run(&["env", "unset", &list, "-y", "--no-broadcast"]);
+    };
+
+    // A %NAME% reference selects REG_EXPAND_SZ; a value longer than setx's
+    // 1,024-character limit survives intact.
+    let long = format!("%TEMP%\\{}", "x".repeat(2_000));
+    let set = run(&["env", "set", &name, &long, "-y", "--no-broadcast"]);
+    assert_eq!(code(&set), OK, "{}", stderr(&set));
+    let got = run(&["env", "get", &name, "--output", "json"]);
+    let got: serde_json::Value = serde_json::from_slice(&got.stdout).unwrap();
+    assert_eq!(got["variable"]["type"], "REG_EXPAND_SZ");
+    assert_eq!(got["variable"]["value"], long.as_str());
+    assert!(!got["variable"]["expanded"]
+        .as_str()
+        .unwrap()
+        .contains("%TEMP%"));
+
+    // Auto keeps the existing REG_EXPAND_SZ type for a literal replacement,
+    // and the undo snapshot restores the prior value.
+    let replaced = run(&[
+        "env",
+        "set",
+        &name,
+        "literal",
+        "--backup",
+        &s(&undo),
+        "-y",
+        "--no-broadcast",
+    ]);
+    assert_eq!(code(&replaced), OK, "{}", stderr(&replaced));
+    let got = run(&["env", "get", &name, "--output", "json"]);
+    let got: serde_json::Value = serde_json::from_slice(&got.stdout).unwrap();
+    assert_eq!(got["variable"]["type"], "REG_EXPAND_SZ");
+    assert_eq!(got["variable"]["value"], "literal");
+    let undone = run(&["undo", &s(&undo), "-y"]);
+    assert_eq!(code(&undone), OK, "{}", stderr(&undone));
+    assert_eq!(stdout(&run(&["env", "get", &name])).trim_end(), long);
+
+    // List editing: add is idempotent and case-insensitive, dedupe keeps the
+    // first occurrence, remove drops every equivalent spelling.
+    for args in [
+        vec!["env", "path", "add", "C:\\One", "C:\\Two", "--var", &list],
+        vec!["env", "path", "add", "c:\\one\\", "--var", &list],
+        vec![
+            "env",
+            "path",
+            "add",
+            "C:\\Zero",
+            "--prepend",
+            "--var",
+            &list,
+        ],
+    ] {
+        let mut args = args.clone();
+        args.extend(["-y", "--no-broadcast"]);
+        let output = run(&args);
+        assert_eq!(code(&output), OK, "{args:?}: {}", stderr(&output));
+    }
+    assert_eq!(
+        stdout(&run(&["env", "get", &list])).trim_end(),
+        "C:\\Zero;C:\\One;C:\\Two"
+    );
+    let set_dupes = run(&[
+        "env",
+        "set",
+        &list,
+        "C:\\Zero;C:\\One;c:/one;C:\\Two;C:\\ZERO\\",
+        "-y",
+        "--no-broadcast",
+    ]);
+    assert_eq!(code(&set_dupes), OK, "{}", stderr(&set_dupes));
+    let listed = run(&[
+        "env",
+        "path",
+        "list",
+        "--var",
+        &list,
+        "--exit-code",
+        "--output",
+        "json",
+    ]);
+    assert_eq!(code(&listed), PARTIAL);
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(listed["duplicates"], 2);
+    assert_eq!(listed["entries"][2]["duplicateOf"], 2);
+    let deduped = run(&[
+        "env",
+        "path",
+        "dedupe",
+        "--var",
+        &list,
+        "-y",
+        "--no-broadcast",
+    ]);
+    assert_eq!(code(&deduped), OK, "{}", stderr(&deduped));
+    assert_eq!(
+        stdout(&run(&["env", "get", &list])).trim_end(),
+        "C:\\Zero;C:\\One;C:\\Two"
+    );
+    let removed = run(&[
+        "env",
+        "path",
+        "remove",
+        "c:/one/",
+        "--var",
+        &list,
+        "-y",
+        "--no-broadcast",
+    ]);
+    assert_eq!(code(&removed), OK, "{}", stderr(&removed));
+    assert_eq!(
+        stdout(&run(&["env", "get", &list])).trim_end(),
+        "C:\\Zero;C:\\Two"
+    );
+    assert_eq!(
+        code(&run(&[
+            "env",
+            "path",
+            "remove",
+            "C:\\One",
+            "--var",
+            &list,
+            "-y",
+            "--no-broadcast",
+        ])),
+        NOT_FOUND
+    );
+
+    cleanup();
+    assert_eq!(code(&run(&["env", "get", &name])), NOT_FOUND);
+    let _ = std::fs::remove_dir_all(&dir);
+}
