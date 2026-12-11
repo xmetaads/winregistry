@@ -163,7 +163,7 @@ else:
 
 release_truth = {
     "index.html": [
-        "v0.3 source",
+        "v0.4 source",
         "&lt;2 MiB",
         "The first binary release is pending",
         "Windows 10 / Server 2016 or later",

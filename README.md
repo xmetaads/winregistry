@@ -6,7 +6,7 @@ CRT, no installer, no runtime dependency.
 
 ```
 cargo build --release      # -> target\release\regx.exe
-cargo test                 # 344 tests, including live-registry, IPC, and native Shell round trips
+cargo test                 # 358 tests, including live-registry, IPC, and native Shell round trips
 cargo run --example generate-man -- target\man
 cargo run --release --example benchmark-large -- target\release\regx.exe 5000
 cargo test --manifest-path fuzz\Cargo.toml --test seed_corpus
@@ -631,7 +631,7 @@ restricts `regx` only; it is not an ACL and does not constrain other tools.
 
 ```
 $ regx --version
-regx 0.3.0
+regx 0.4.0
 commit:  2e212936c6af
 date:    2026-07-28T03:59:11+07:00
 target:  x86_64-pc-windows-msvc
@@ -652,8 +652,8 @@ cases, before creating a tag:
 ```bash
 python scripts/check_release_identity.py --self-test
 python scripts/check_release_assets.py --self-test
-python scripts/check_release_identity.py v0.3.0 --require-git-tag
-python scripts/check_release_assets.py dist v0.3.0
+python scripts/check_release_identity.py v0.4.0 --require-git-tag
+python scripts/check_release_assets.py dist v0.4.0
 ```
 
 The identity check requires the exact tag at `HEAD`, the same Cargo version, a

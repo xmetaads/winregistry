@@ -28,6 +28,12 @@ JSON.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-11
+
+First downloadable build, published as an unsigned preview: SmartScreen,
+AppLocker and WDAC may warn on or block it until a code-signing identity is
+configured. Verify `SHA256SUMS` and the GitHub provenance attestation.
+
 ### Added
 
 - `env` manages per-user environment variables in `HKCU\Environment`
